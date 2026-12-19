@@ -2,6 +2,7 @@
   var UNITS = ['spear', 'sword', 'axe', 'archer', 'spy', 'light', 'marcher', 'heavy', 'ram', 'catapult'];
   var POP = { spear: 1, sword: 1, axe: 1, archer: 1, spy: 2, light: 4, marcher: 5, heavy: 6, ram: 5, catapult: 8 };
   var useSpies = true;
+  var spyMin = 1, spyMax = 5, siegeMin = 2, siegeMax = 3, siegeType = 'auto';
   var FILL = ['spear', 'sword', 'archer', 'axe', 'spy', 'light', 'marcher', 'heavy'];
   var INF = ['spear', 'sword', 'archer', 'axe'];
   var CAV = ['spy', 'light', 'marcher', 'heavy'];
@@ -118,8 +119,40 @@
     });
     return { targets: out, info: 'Vyraden\u00e9 ciele: ' + (targets.length - out.length) + ' (body ' + d.pts + ', kme\u0148 ' + d.ally + ', vlastn\u00e9 ' + d.own + ')<br>' };
   }
-  var FIELDS = ['twf_c', 'twf_pl', 'twf_al', 'twf_n', 'twf_l', 'twf_ex', 'twf_minp', 'twf_maxp', 'twf_maxd', 'twf_bm', 'twf_lb', 'twf_ls', 'twf_ws', 'twf_us'];
+  var FIELDS = ['twf_c', 'twf_pl', 'twf_al', 'twf_n', 'twf_l', 'twf_ex', 'twf_minp', 'twf_maxp', 'twf_maxd', 'twf_bm', 'twf_lb', 'twf_ls', 'twf_ws', 'twf_us', 'twf_spy_min', 'twf_spy_max', 'twf_siege_min', 'twf_siege_max', 'twf_siege_type'];
   var CHECKS = ['twf_h', 'twf_tw', 'twf_sh', 'twf_ow', 'twf_spy'];
+  function readUnitRules() {
+    var spyOn = document.getElementById('twf_spy').checked;
+    function val(id) { return Number(document.getElementById(id).value); }
+    function valid(a, b, max) { return Number.isInteger(a) && Number.isInteger(b) && a >= 1 && a <= b && b <= max; }
+    var a = val('twf_spy_min'), b = val('twf_spy_max'), c = val('twf_siege_min'), d = val('twf_siege_max');
+    var type = document.getElementById('twf_siege_type').value;
+    if (spyOn && !valid(a, b, 5)) { alert('Špehovia: zadaj platný rozsah 1–5 (od <= do).'); return false; }
+    if (!valid(c, d, 3)) { alert('Baranidlá/katapulty: zadaj platný rozsah 1–3 (od <= do).'); return false; }
+    if (['auto', 'ram', 'catapult'].indexOf(type) < 0) return false;
+    useSpies = spyOn; spyMin = spyOn ? a : 0; spyMax = spyOn ? b : 0;
+    siegeMin = c; siegeMax = d; siegeType = type;
+    return true;
+  }
+  function allowedUnits(use) {
+    if (!use) return false;
+    var spy = use.spy || 0, ram = use.ram || 0, cat = use.catapult || 0;
+    return spy >= (useSpies ? spyMin : 0) && spy <= (useSpies ? spyMax : 0) &&
+      ram + cat >= siegeMin && ram + cat <= siegeMax &&
+      (siegeType !== 'ram' || cat === 0) && (siegeType !== 'catapult' || ram === 0);
+  }
+  function siegeAvailable(avail) {
+    return (siegeType === 'catapult' ? 0 : (avail.ram || 0)) +
+      (siegeType === 'ram' ? 0 : (avail.catapult || 0));
+  }
+  function canSeed(avail) {
+    return siegeAvailable(avail) >= siegeMin && (!useSpies || (avail.spy || 0) >= spyMin);
+  }
+  function ruleSummary() {
+    return 'Špehovia: ' + (useSpies ? spyMin + '–' + spyMax : 'bez špehov (0)') +
+      '<br>Baranidlá/katapulty spolu: ' + siegeMin + '–' + siegeMax +
+      ' (' + ({auto:'automaticky', ram:'iba baranidlá', catapult:'iba katapulty'})[siegeType] + ')<br>';
+  }
   function saveForm() {
     if (!document.getElementById('twf_c')) return;
     var o = { f: {}, c: {}, rows: [] };
@@ -166,8 +199,9 @@
       holder.innerHTML = '';
     };
     document.getElementById('twf_rs').onclick = function () {
-      if (!document.getElementById('twf_spy').checked && sp.plan.some(function (it) { return it.state === 0 && it.use && it.use.spy > 0; })) {
-        alert('Uložený plán obsahuje špehov. Pre režim bez špehov priprav nový plán.');
+      if (!readUnitRules()) return;
+      if (sp.plan.some(function (it) { return it.state === 0 && !allowedUnits(it.use); })) {
+        alert('Uložený plán nezodpovedá vybraným pravidlám jednotiek. Priprav nový plán alebo obnov pôvodné nastavenia.');
         return;
       }
       var unsure = 0;
@@ -179,6 +213,7 @@
       });
       sent = sp.sent || 0; curIdx = -1; busy = false;
       planNote = 'Obnoven\u00fd pl\u00e1n.<br>' + (unsure ? 'Pozor: ' + unsure + ' \u00fatok sa pri obnove str\u00e1nky odosielal, presko\u010den\u00fd. Skontroluj pr\u00edkazy na n\u00e1mest\u00ed.<br>' : '');
+      planNote += ruleSummary();
       savePlan();
       clearInterval(timer);
       timer = setInterval(tick, 500);
@@ -372,15 +407,20 @@
   }
 
   function compose(avail, need, cum) {
-    var base = avail.ram > 0 ? 'ram' : (avail.catapult > 0 ? 'catapult' : null);
-    if (!base || (useSpies && !(avail.spy > 0))) return null;
-    if (!useSpies) avail = Object.assign({}, avail, { spy: 0 });
+    if (!canSeed(avail)) return null;
+    // rnd(a,b) has an exclusive upper bound. Never exceed stock or configured ranges.
+    var siege = rnd(siegeMin, Math.min(siegeMax, siegeAvailable(avail)) + 1);
+    var spies = useSpies ? rnd(spyMin, Math.min(spyMax, avail.spy || 0) + 1) : 0;
     var use = {};
-    use[base] = 1;
-    if (useSpies) use.spy = 1;
-    var rem = need - POP[base] - (useSpies ? POP.spy : 0);
+    var ram = siegeType === 'catapult' ? 0 : Math.min(siege, avail.ram || 0);
+    if (ram) use.ram = ram;
+    if (siege - ram) use.catapult = siege - ram;
+    if (spies) use.spy = spies;
+    // Lock scout count: all existing filler strategies see only the selected quantity.
+    avail = Object.assign({}, avail, { spy: spies });
+    var rem = need - ram * POP.ram - (siege - ram) * POP.catapult - spies * POP.spy;
     if (balMode === 'time' && rem > 0) {
-      var tb = (cum && cum.tb) || 0, ts = ((cum && cum.ts) || 0) + (useSpies ? (BT.spy || 0) * fS : 0);
+      var tb = (cum && cum.tb) || 0, ts = ((cum && cum.ts) || 0) + spies * (BT.spy || 0) * fS;
       while (rem > 0) {
         var pref = tb <= ts ? INF : CAV, alt = tb <= ts ? CAV : INF;
         var pu = pickUnit(pref, rem, avail, use) || pickUnit(alt, rem, avail, use);
@@ -455,6 +495,7 @@
   }
 
   function sendOne(item) {
+    if (!allowedUnits(item.use)) return Promise.reject(new Error('Jednotky nezodpovedajú nastaveným pravidlám. Priprav nový plán.'));
     var url = '/game.php?village=' + item.v.id + '&screen=place';
     return fetchDoc(url).then(function (d) {
       var form = d.getElementById('command-data-form');
@@ -503,7 +544,12 @@
       'Fakov na cie\u013e: <input id=\x22twf_n\x22 type=\x22number\x22 value=\x221\x22 min=\x221\x22 style=\x22width:45px\x22><br>' +
       'Fake limit (v percent\u00e1ch): <input id=\x22twf_l\x22 type=\x22number\x22 value=\x221\x22 min=\x220\x22 step=\x220.1\x22 style=\x22width:45px\x22><br>' +
       'R\u00fdchlos\u0165 sveta / jednotiek (pr\u00e1zdne = automaticky): <input id=\x22twf_ws\x22 type=\x22number\x22 step=\x220.01\x22 min=\x220\x22 style=\x22width:50px\x22> <input id=\x22twf_us\x22 type=\x22number\x22 step=\x220.01\x22 min=\x220\x22 style=\x22width:50px\x22><br>' +
-      '<label><input id=\x22twf_spy\x22 type=\x22checkbox\x22 checked> Posielať špehov</label><br>' +
+      '<b>Pravidlá jednotiek na jeden fake</b><br>' +
+      '<label><input id="twf_spy" type="checkbox" checked> Útočiť so špehmi (odškrtnuté = bez špehov)</label><br>' +
+      'Špehovia od <input id="twf_spy_min" type="number" min="1" max="5" step="1" value="1" style="width:40px"> do <input id="twf_spy_max" type="number" min="1" max="5" step="1" value="5" style="width:40px"><br>' +
+      'Baranidlá/katapulty spolu od <input id="twf_siege_min" type="number" min="1" max="3" step="1" value="2" style="width:40px"> do <input id="twf_siege_max" type="number" min="1" max="3" step="1" value="3" style="width:40px"><br>' +
+      '<select id="twf_siege_type"><option value="auto">Automaticky (prednosť baranidlám)</option><option value="ram">Iba baranidlá</option><option value="catapult">Iba katapulty</option></select><br>' +
+      '<small>Rovnaké od/do = presný počet. Rozsah = variabilný počet.</small><br>' +
       'Vyv\u00e1\u017eenie pechota/jazda: <select id=\x22twf_bm\x22><option value=\x22time\x22>pod\u013ea \u010dasu verbovania</option><option value=\x22pop\x22>pod\u013ea popul\u00e1cie</option><option value=\x22off\x22>vypnut\u00e9</option></select><br>' +
       'Level kas\u00e1rn\u00ed <input id=\x22twf_lb\x22 type=\x22number\x22 min=\x220\x22 max=\x2230\x22 value=\x22' + bLevel('barracks') + '\x22 style=\x22width:40px\x22> stajne <input id=\x22twf_ls\x22 type=\x22number\x22 min=\x220\x22 max=\x2230\x22 value=\x22' + bLevel('stable') + '\x22 style=\x22width:40px\x22><br>' +
       '<label><input id=\x22twf_tw\x22 type=\x22checkbox\x22 checked> Pou\u017ei\u0165 \u010das dopadu (serverov\u00fd \u010das)</label><br>' +
@@ -578,6 +624,13 @@
       }).catch(function (e) { msg.textContent = 'Chyba: ' + e.message; });
     };
     restoreForm(addRow, rowsBox);
+    function syncSpyFields() {
+      var off = !document.getElementById('twf_spy').checked;
+      document.getElementById('twf_spy_min').disabled = off;
+      document.getElementById('twf_spy_max').disabled = off;
+    }
+    document.getElementById('twf_spy').onchange = syncSpyFields;
+    syncSpyFields();
     upd();
     showSavedPlan();
     box.oninput = box.onchange = function () { clearTimeout(saveT); saveT = setTimeout(saveForm, 400); };
@@ -596,7 +649,7 @@
       }
       useHist = document.getElementById('twf_h').checked;
       balMode = document.getElementById('twf_bm').value;
-      useSpies = document.getElementById('twf_spy').checked;
+      if (!readUnitRules()) return;
       var lvB = parseInt(document.getElementById('twf_lb').value, 10), lvS = parseInt(document.getElementById('twf_ls').value, 10);
       fB = Math.pow(0.94, isNaN(lvB) ? 20 : lvB);
       fS = Math.pow(0.94, isNaN(lvS) ? 20 : lvS);
@@ -673,7 +726,7 @@
     var diag = 'Dediny v skupine: ' + all.length + '<br>S n\u00e1jden\u00fdmi bodmi: ' + vs.length;
     var nb = 0, nc = 0, minArr = Infinity;
     vs.forEach(function (v) {
-      if ((v.avail.ram > 0 || v.avail.catapult > 0) && (!useSpies || v.avail.spy > 0)) nb++;
+      if (canSeed(v.avail)) nb++;
       var use = compose(v.avail, v.need, v);
       if (use) {
         nc++;
@@ -687,13 +740,13 @@
     if (wins && nc) diag += '<br>Najkrat\u0161ia cesta: ' + dur(minArr) + ' (dopad najsk\u00f4r ' + fmt(srvNow() + minArr * 1000) + ', posledn\u00e9 okno kon\u010d\u00ed ' + fmt(Math.max.apply(null, wins.map(function (w) { return w.to; }))) + ')';
     if (vs.length) diag += '<br>Vzorka ' + vs[0].coord + ': body ' + vs[0].points + ', min. pop ' + vs[0].need + ', baranidl\u00e1 ' + vs[0].avail.ram + ', katapulty ' + vs[0].avail.catapult;
     var cap = 0;
-    vs.forEach(function (v) { var siege = (v.avail.ram || 0) + (v.avail.catapult || 0); cap += useSpies ? Math.min(siege, v.avail.spy || 0) : siege; });
+    vs.forEach(function (v) { var siege = Math.floor(siegeAvailable(v.avail) / siegeMin); cap += useSpies ? Math.min(siege, Math.floor((v.avail.spy || 0) / spyMin)) : siege; });
     var p = makePlan(vs, targets, n);
     plan = p.res; sent = 0; curIdx = -1; busy = false;
     if (!plan.length) { show('Ni\u010d sa ned\u00e1 napl\u00e1nova\u0165.<br>' + diag + '<br><button class=\x22btn\x22 id=\x22twf_b\x22>Sp\u00e4\u0165</button>'); document.getElementById('twf_b').onclick = renderForm; return; }
     planNote = dropInfo + 'Po\u017eadovan\u00e9: ' + (targets.length * n) + ', napl\u00e1novan\u00e9: ' + plan.length +
-      (p.skipped ? ', nenapl\u00e1novan\u00e9: ' + p.skipped + ' (ka\u017ed\u00fd fake potrebuje 1 baranidlo alebo katapult' + (useSpies ? ' a min. 1 špeha' : ' bez špehov') + ', dostupn\u00fdch spolu: ' + cap + '; \u010falej limit okna a u\u017e letiace kombin\u00e1cie)' : '') + '<br>';
-    planNote += 'Špehovia: ' + (useSpies ? 'povolení' : 'vypnutí (0)') + '<br>';
+      (p.skipped ? ', nenaplánované: ' + p.skipped + ' (horný odhad podľa minimálneho počtu špehov/baranidiel/katapultov: ' + cap + '; rozhoduje aj populácia, okná a už letiace kombinácie)' : '') + '<br>';
+    planNote += ruleSummary();
     var popI = 0, popC = 0;
     plan.forEach(function (it) {
       for (var uu in it.use) {
