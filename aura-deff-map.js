@@ -10,11 +10,11 @@
   const rows = new Map();
   let stopped = false, running = false, timer;
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;top:88px;right:15px;z-index:10000;background:#151b20;color:#fff;border:1px solid #536571;border-radius:8px;padding:12px;width:255px;font:12px Arial,sans-serif;box-shadow:0 4px 24px #0007';
-  panel.innerHTML = '<div style="font-size:15px;font-weight:bold;color:#8effbe">AURA DEFF MAP V2 <button type="button" data-close style="float:right">×</button></div><div data-group style="margin:9px 0"></div><div data-total></div><div data-status style="margin:10px 0;color:#d4dbe2"></div><button type="button" data-refresh>Obnoviť</button> <button type="button" data-change>Skupina</button><div style="margin-top:8px;color:#aab8c5">Zelená: v dedine · Modrá: prichádza<br>TJ × 4 · ? = neoverené</div>';
+  panel.style.cssText = 'position:fixed;top:88px;right:15px;z-index:2147483001;background:#151b20;color:#fff;border:1px solid #536571;border-radius:8px;padding:12px;width:255px;font:12px Arial,sans-serif;box-shadow:0 4px 24px #0007';
+  panel.innerHTML = '<div style="font-size:15px;font-weight:bold;color:#8effbe">AURA DEFF MAP V3 <button type="button" data-close style="float:right">×</button></div><div data-group style="margin:9px 0"></div><div data-total></div><div data-status style="margin:10px 0;color:#d4dbe2"></div><div data-map-status style="color:#aab8c5;margin-bottom:8px"></div><button type="button" data-refresh>Obnoviť</button> <button type="button" data-change>Skupina</button> <button type="button" data-diagnostic>Diagnostika</button><details style="margin-top:8px"><summary>Prehľad dedín</summary><div data-list style="max-height:180px;overflow:auto"></div></details><div style="margin-top:8px;color:#aab8c5">Zelená: v dedine · Modrá: prichádza<br>TJ × 4 · ? = neoverené</div>';
   document.body.append(panel);
   const layer = document.createElement('div');
-  layer.style.cssText = 'position:fixed;pointer-events:none;z-index:9000;overflow:hidden';
+  layer.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483000;overflow:hidden';
   document.body.append(layer);
   const q = key => panel.querySelector('[data-'+key+']');
   const fmt = n => new Intl.NumberFormat('sk-SK').format(n);
@@ -49,17 +49,39 @@
     if(json) return res.json();
     return new DOMParser().parseFromString(await res.text(),'text/html');
   }
+  function coordsOf(el) {
+    return (el?.textContent?.match(/\b\d{3}\|\d{3}\b/)||[])[0] || '';
+  }
+  function mapVillage(coord) {
+    if(!/^\d{3}\|\d{3}$/.test(coord||'')) return null;
+    const [x,y]=coord.split('|');
+    const all=window.TWMap?.villages;
+    return all?.[x+y] || all?.[coord] || null;
+  }
+  function idOfMapVillage(v) {
+    const id=Array.isArray(v)?v[0]:v?.id;
+    return /^\d+$/.test(String(id??''))?String(id):null;
+  }
   function villageId(row) {
+    // The village-name quickedit ID identifies the row, not the current village in a link URL.
+    const quick=row.querySelector('.quickedit-vn[data-id], .village_anchor[data-id]');
+    if(quick && /^\d+$/.test(quick.dataset.id||'')) return quick.dataset.id;
+    const coord=coordsOf(row);
+    const mid=idOfMapVillage(mapVillage(coord));
+    if(mid) return mid;
     for(const a of row.querySelectorAll('a[href]')) {
       const href = new URL(a.getAttribute('href'),location.href);
-      if(!/\(\d{3}\|\d{3}\)/.test(a.textContent)) continue;
-      const id = href.searchParams.get('screen') === 'info_village' ? href.searchParams.get('id') : href.searchParams.get('village');
-      if(/^\d+$/.test(id || '')) return id;
-      const quick = a.querySelector('[data-id]') || a.closest('[data-id]');
-      if(quick && /^\d+$/.test(quick.dataset.id || '')) return quick.dataset.id;
+      if(!coordsOf(a)) continue;
+      const id = href.searchParams.get('screen')==='info_village'?href.searchParams.get('id'):null;
+      if(/^\d+$/.test(id||'')) return id;
+      const nested=a.querySelector('[data-id]') || a.closest('[data-id]');
+      if(nested && /^\d+$/.test(nested.dataset.id||'')) return nested.dataset.id;
+      if(href.searchParams.get('screen')==='overview') {
+        const vid=href.searchParams.get('village');
+        if(/^\d+$/.test(vid||'')) return vid;
+      }
     }
-    const quick = row.querySelector('.quickedit-vn[data-id]');
-    return quick && /^\d+$/.test(quick.dataset.id || '') ? quick.dataset.id : null;
+    return null;
   }
   function unitName(cell) {
     const html = cell.outerHTML;
@@ -76,13 +98,18 @@
       if(tr.closest('table') !== table) continue;
       const found = villageId(tr);
       if(found) {
-        id=found; name=(tr.textContent.match(/\d{3}\|\d{3}/)||[''])[0];
+        id=found; name=coordsOf(tr.querySelector('.quickedit-vn'))||coordsOf(tr);
         if(!rows.has(id)) rows.set(id,{id,name,home:null,incoming:null,knownIncoming:0,errors:[]});
       }
       if(!id) continue;
       const tds = [...tr.cells];
       if(!tds.some(c=>['v dedine','in village','ve vesnici'].includes(clean(c.textContent)))) continue;
-      const cells = tds.filter(c=>c.classList.contains('unit-item') || /\bunit-item-/.test(c.className));
+      let cells = tds.filter(c=>c.classList.contains('unit-item') || /\bunit-item-/.test(c.className));
+      if(!cells.length) {
+        const at=tds.findIndex(c=>['v dedine','in village','ve vesnici'].includes(clean(c.textContent)));
+        const candidates=tds.slice(at+1,at+1+order.length);
+        if(candidates.length===order.length && candidates.every(c=>number(c.textContent)!==null)) cells=candidates;
+      }
       if(!cells.length) continue;
       const r = rows.get(id);
       let total=0, valid=true;
@@ -252,12 +279,83 @@
     }
     return all;
   }
+  function mapViewport() {
+    const candidates=[document.getElementById('map_container'),document.getElementById('map'),document.querySelector('.map_container')].filter(Boolean);
+    return candidates.find(el=>{const b=el.getBoundingClientRect();return b.width>20&&b.height>20;})||null;
+  }
+  function iconFor(r) {
+    const mapId=idOfMapVillage(mapVillage(r.name));
+    for(const id of new Set([mapId,r.id].filter(Boolean))) {
+      const el=document.getElementById('map_village_'+id);
+      if(el && el.getBoundingClientRect().width>0 && el.getBoundingClientRect().height>0) return el;
+    }
+    return null;
+  }
+  function geometry(map,b) {
+    const M=window.TWMap, m=M?.map;
+    if(!m) return null;
+    let dx=Number(M.tileSize?.[0]),dy=Number(M.tileSize?.[1]);
+    if(typeof m.pixelByCoord==='function') {
+      try {
+        const a=m.pixelByCoord(0,0),c=m.pixelByCoord(1,1);
+        const sx=Number(c?.[0])-Number(a?.[0]),sy=Number(c?.[1])-Number(a?.[1]);
+        if(sx>1&&sy>1){dx=sx;dy=sy;}
+      } catch{}
+    }
+    if(!Number.isFinite(dx)||!Number.isFinite(dy)||dx<=1||dy<=1) return null;
+    const scaleX=b.width/(map.clientWidth||b.width),scaleY=b.height/(map.clientHeight||b.height);
+    dx*=scaleX;dy*=scaleY;
+    if(!Number.isFinite(dx)||!Number.isFinite(dy)||dx<=1||dy<=1) return null;
+    // Calibrate against an actual village icon whenever possible (works with browser zoom).
+    const anchors=[];
+    for(const r of rows.values()) {
+      if(!r.name) continue;
+      const el=iconFor(r);
+      if(!el) continue;
+      const p=el.getBoundingClientRect();
+      if(p.right<b.left||p.left>b.right||p.bottom<b.top||p.top>b.bottom) continue;
+      const [x,y]=r.name.split('|').map(Number);
+      anchors.push({x,y,left:p.left+p.width/2,top:p.top+p.height/2});
+    }
+    if(anchors.length) {
+      const a=anchors[0];
+      for(const c of anchors.slice(1)) {
+        const sx=(c.left-a.left)/(c.x-a.x),sy=(c.top-a.top)/(c.y-a.y);
+        if(Number.isFinite(sx)&&sx>dx*.7&&sx<dx*1.3) dx=sx;
+        if(Number.isFinite(sy)&&sy>dy*.7&&sy<dy*1.3) dy=sy;
+      }
+      return {dx,dy,x0:a.left-a.x*dx,y0:a.top-a.y*dy,mode:'kotva'};
+    }
+    // TWMap position denotes the world pixel at the viewport's top-left corner.
+    const pos=m.pos;
+    if(!Array.isArray(pos)||!pos.every(v=>Number.isFinite(Number(v)))) return null;
+    let offsetX=0,offsetY=0;
+    try {
+      const p=m.pixelByCoord?.(0,0);
+      if(Number.isFinite(Number(p?.[0]))) offsetX=Number(p[0])*scaleX;
+      if(Number.isFinite(Number(p?.[1]))) offsetY=Number(p[1])*scaleY;
+    } catch{}
+    return {dx,dy,x0:b.left-Number(pos[0])*scaleX+offsetX+dx/2,y0:b.top-Number(pos[1])*scaleY+offsetY+dy/2,mode:'TWMap'};
+  }
+  function position(r,b,geo) {
+    const el=iconFor(r);
+    if(el) {
+      const p=el.getBoundingClientRect();
+      if(p.width>0&&p.height>0&&p.right>=b.left&&p.left<=b.right&&p.bottom>=b.top&&p.top<=b.bottom)
+        return {x:p.left+p.width/2,y:p.top+p.height/2,mode:'ikona'};
+    }
+    if(geo && r.name) {
+      const [x,y]=r.name.split('|').map(Number);
+      const px=geo.x0+x*geo.dx,py=geo.y0+y*geo.dy;
+      if(px>=b.left&&px<=b.right&&py>=b.top&&py<=b.bottom) return {x:px,y:py,mode:geo.mode};
+    }
+    return null;
+  }
   function visible(r) {
-    const el=document.getElementById('map_village_'+r.id);
-    const map=document.querySelector('#map_container')||document.querySelector('#map');
-    if(!el||!map||!map.contains(el)) return false;
-    const a=el.getBoundingClientRect(),b=map.getBoundingClientRect();
-    return a.width>0&&a.height>0&&a.right>=b.left&&a.left<=b.right&&a.bottom>=b.top&&a.top<=b.bottom;
+    const map=mapViewport();
+    if(!map) return false;
+    const b=map.getBoundingClientRect();
+    return !!position(r,b,null);
   }
   async function runWorkers(list,task) {
     const queue=list.slice();
@@ -275,28 +373,42 @@
     const home=all.reduce((a,r)=>a+(r.home ?? 0),0), inc=all.reduce((a,r)=>a+(r.incoming ?? r.knownIncoming),0);
     const hUnknown=all.filter(r=>r.home===null).length, iUnknown=all.filter(r=>r.incoming===null).length;
     q('group').textContent=groupLabel+' · '+all.length+' dedín';
+    const list=q('list');
+    list.replaceChildren(...all.map(r=>{
+      const line=document.createElement('div');
+      line.style.cssText='padding:3px 0;border-bottom:1px solid #ffffff22;font-variant-numeric:tabular-nums';
+      line.textContent=(r.name||'#'+r.id)+'  |  '+short(r.home)+'  |  +'+(r.incoming===null?'?':short(r.incoming));
+      return line;
+    }));
     q('total').innerHTML='<div style="color:#86efac;font-size:16px;font-weight:bold">'+fmt(home)+(hUnknown?' + ?':'')+' POP</div><div style="color:#93c5fd;font-size:16px;font-weight:bold">+'+fmt(inc)+(iUnknown?' + ?':'')+' POP</div><div style="margin-top:6px">Spolu: '+fmt(home+inc)+(hUnknown||iUnknown?' + ?':'')+' POP</div><div style="color:#aab8c5">'+((home+inc)/24000).toFixed(2)+' × 24k'+(hUnknown||iUnknown?' (známe minimum)':'')+'</div>';
   }
+  let lastMapDiagnostic={};
   function draw() {
     if(stopped) return;
-    const map=document.querySelector('#map_container') || document.querySelector('#map');
-    if(!map) return;
-    const b=map.getBoundingClientRect();
+    const map=mapViewport();
+    if(!map) {
+      q('map-status').textContent='Mapa: kontajner nenájdený';
+      return;
+    }
+    const b=map.getBoundingClientRect(),geo=geometry(map,b);
     Object.assign(layer.style,{left:b.left+'px',top:b.top+'px',width:b.width+'px',height:b.height+'px'});
-    const frag=document.createDocumentFragment();
-    for(const [id,r] of rows) {
-      const village=document.getElementById('map_village_'+id);
-      if(!village || !map.contains(village)) continue;
-      const p=village.getBoundingClientRect();
-      if(!p.width || !p.height || p.right<b.left || p.left>b.right || p.bottom<b.top || p.top>b.bottom) continue;
+    const frag=document.createDocumentFragment(), modes={};
+    let rendered=0,direct=0;
+    for(const r of rows.values()) {
+      if(iconFor(r)) direct++;
+      const p=position(r,b,geo);
+      if(!p) continue;
       const label=document.createElement('div');
-      label.style.cssText='position:absolute;transform:translate(-50%,-100%);background:#101820ef;border:1px solid #ffffff50;border-radius:3px;padding:1px 3px;text-align:center;white-space:nowrap;font:bold 10px/12px Arial,sans-serif;box-shadow:0 1px 3px #0008;';
-      label.style.left=(p.left+p.width/2-b.left)+'px';
-      label.style.top=(p.top-b.top+5)+'px';
+      label.style.cssText='position:absolute;transform:translate(-50%,-50%);background:#101820f5;border:1px solid #ffffff99;border-radius:4px;padding:1px 3px;text-align:center;white-space:nowrap;font:bold 11px/12px Arial,sans-serif;box-shadow:0 1px 4px #000b;';
+      label.style.left=(p.x-b.left)+'px';
+      label.style.top=(p.y-b.top)+'px';
+      label.dataset.village=r.id;
       label.innerHTML='<div style="color:#86efac">'+short(r.home)+'</div><div style="color:#93c5fd">+'+(r.incoming===null?(r.knownIncoming?short(r.knownIncoming)+'+?':'?'):short(r.incoming))+'</div>';
-      frag.append(label);
+      frag.append(label);rendered++;modes[p.mode]=(modes[p.mode]||0)+1;
     }
     layer.replaceChildren(frag);
+    q('map-status').textContent='Na mape: '+rendered+' / '+rows.size+' dedín'+(rendered?'':' (posuň na svoju skupinu)');
+    lastMapDiagnostic={map:map.id||map.className||'bez ID',size:[b.width,b.height],mapIcons:document.querySelectorAll('[id^="map_village_"]').length,matchedIcons:direct,rendered,modes,twMap:!!window.TWMap,geometry:geo?.mode||'nedostupná',group:groupLabel,rows:rows.size,homeKnown:[...rows.values()].filter(r=>r.home!==null).length,incomingKnown:[...rows.values()].filter(r=>r.incoming!==null).length,example:[...rows.values()].slice(0,3).map(r=>({id:r.id,coords:r.name,home:r.home,incoming:r.incoming}))};
   }
   async function load(choose=false) {
     if(running || stopped) return;
@@ -344,8 +456,9 @@
     finally { running=false; q('refresh').disabled=q('change').disabled=false; totals(); }
   }
   function close() {stopped=true; controller.abort(); clearInterval(timer);panel.remove();layer.remove();delete window.AURA_DEFF_MAP;}
-  window.AURA_DEFF_MAP={close};
+  window.AURA_DEFF_MAP={close,diagnostics:()=>lastMapDiagnostic};
   q('close').onclick=close;
+  q('diagnostic').onclick=()=>prompt('Skopíruj diagnostiku a pošli ju na opravu:',JSON.stringify(lastMapDiagnostic));
   q('refresh').onclick=()=>load(false);
   q('change').onclick=()=>load(true);
   timer=setInterval(draw,250);
