@@ -2,6 +2,7 @@
   var UNITS = ['spear', 'sword', 'axe', 'archer', 'spy', 'light', 'marcher', 'heavy', 'ram', 'catapult'];
   var POP = { spear: 1, sword: 1, axe: 1, archer: 1, spy: 2, light: 4, marcher: 5, heavy: 6, ram: 5, catapult: 8 };
   var useSpies = true;
+  var randomOrder = true;
   var spyMin = 1, spyMax = 5, siegeMin = 2, siegeMax = 3, siegeType = 'auto';
   var FILL = ['spear', 'sword', 'archer', 'axe', 'spy', 'light', 'marcher', 'heavy'];
   var INF = ['spear', 'sword', 'archer', 'axe'];
@@ -120,7 +121,7 @@
     return { targets: out, info: 'Vyraden\u00e9 ciele: ' + (targets.length - out.length) + ' (body ' + d.pts + ', kme\u0148 ' + d.ally + ', vlastn\u00e9 ' + d.own + ')<br>' };
   }
   var FIELDS = ['twf_c', 'twf_pl', 'twf_al', 'twf_n', 'twf_l', 'twf_ex', 'twf_minp', 'twf_maxp', 'twf_maxd', 'twf_bm', 'twf_lb', 'twf_ls', 'twf_ws', 'twf_us', 'twf_spy_min', 'twf_spy_max', 'twf_siege_min', 'twf_siege_max', 'twf_siege_type'];
-  var CHECKS = ['twf_h', 'twf_tw', 'twf_sh', 'twf_ow', 'twf_spy'];
+  var CHECKS = ['twf_h', 'twf_tw', 'twf_sh', 'twf_ow', 'twf_spy', 'twf_random_order'];
   function readUnitRules() {
     var spyOn = document.getElementById('twf_spy').checked;
     function val(id) { return Number(document.getElementById(id).value); }
@@ -147,6 +148,9 @@
   }
   function canSeed(avail) {
     return siegeAvailable(avail) >= siegeMin && (!useSpies || (avail.spy || 0) >= spyMin);
+  }
+  function orderSummary() {
+    return 'Poradie: ' + (randomOrder ? 'náhodne z dostupných útokov' : 'najskorší koniec okna') + '<br>';
   }
   function ruleSummary() {
     return 'Špehovia: ' + (useSpies ? spyMin + '–' + spyMax : 'bez špehov (0)') +
@@ -200,6 +204,7 @@
     };
     document.getElementById('twf_rs').onclick = function () {
       if (!readUnitRules()) return;
+      randomOrder = document.getElementById('twf_random_order').checked;
       if (sp.plan.some(function (it) { return it.state === 0 && !allowedUnits(it.use); })) {
         alert('Uložený plán nezodpovedá vybraným pravidlám jednotiek. Priprav nový plán alebo obnov pôvodné nastavenia.');
         return;
@@ -213,7 +218,7 @@
       });
       sent = sp.sent || 0; curIdx = -1; busy = false;
       planNote = 'Obnoven\u00fd pl\u00e1n.<br>' + (unsure ? 'Pozor: ' + unsure + ' \u00fatok sa pri obnove str\u00e1nky odosielal, presko\u010den\u00fd. Skontroluj pr\u00edkazy na n\u00e1mest\u00ed.<br>' : '');
-      planNote += ruleSummary();
+      planNote += ruleSummary() + orderSummary();
       savePlan();
       clearInterval(timer);
       timer = setInterval(tick, 500);
@@ -553,6 +558,8 @@
       'Vyv\u00e1\u017eenie pechota/jazda: <select id=\x22twf_bm\x22><option value=\x22time\x22>pod\u013ea \u010dasu verbovania</option><option value=\x22pop\x22>pod\u013ea popul\u00e1cie</option><option value=\x22off\x22>vypnut\u00e9</option></select><br>' +
       'Level kas\u00e1rn\u00ed <input id=\x22twf_lb\x22 type=\x22number\x22 min=\x220\x22 max=\x2230\x22 value=\x22' + bLevel('barracks') + '\x22 style=\x22width:40px\x22> stajne <input id=\x22twf_ls\x22 type=\x22number\x22 min=\x220\x22 max=\x2230\x22 value=\x22' + bLevel('stable') + '\x22 style=\x22width:40px\x22><br>' +
       '<label><input id=\x22twf_tw\x22 type=\x22checkbox\x22 checked> Pou\u017ei\u0165 \u010das dopadu (serverov\u00fd \u010das)</label><br>' +
+      '<label><input id="twf_random_order" type="checkbox" checked> Náhodné poradie dostupných útokov</label><br>' +
+      '<small>Vyberie náhodný útok, ktorý práve stíha dopadnúť do okna. Vypnuté = pôvodné poradie podľa termínu.</small><br>' +
       'Dni a \u010das dopadu:<div id=\x22twf_rows\x22></div><button class=\x22btn\x22 id=\x22twf_add\x22>+ Prida\u0165 \u010fal\u0161\u00ed de\u0148</button><br>' +
       '<label><input id=\x22twf_h\x22 type=\x22checkbox\x22 checked> Vynecha\u0165 kombin\u00e1cie, ktor\u00e9 u\u017e letia</label> <button class=\x22btn\x22 id=\x22twf_hc\x22>Vymaza\u0165 hist\u00f3riu</button><br>' +
       '<button class=\x22btn\x22 id=\x22twf_go\x22>Pripravi\u0165</button> <button class=\x22btn\x22 id=\x22twf_x\x22>Zavrie\u0165</button>');
@@ -648,6 +655,7 @@
         }
       }
       useHist = document.getElementById('twf_h').checked;
+      randomOrder = document.getElementById('twf_random_order').checked;
       balMode = document.getElementById('twf_bm').value;
       if (!readUnitRules()) return;
       var lvB = parseInt(document.getElementById('twf_lb').value, 10), lvS = parseInt(document.getElementById('twf_ls').value, 10);
@@ -746,7 +754,7 @@
     if (!plan.length) { show('Ni\u010d sa ned\u00e1 napl\u00e1nova\u0165.<br>' + diag + '<br><button class=\x22btn\x22 id=\x22twf_b\x22>Sp\u00e4\u0165</button>'); document.getElementById('twf_b').onclick = renderForm; return; }
     planNote = dropInfo + 'Po\u017eadovan\u00e9: ' + (targets.length * n) + ', napl\u00e1novan\u00e9: ' + plan.length +
       (p.skipped ? ', nenaplánované: ' + p.skipped + ' (horný odhad podľa minimálneho počtu špehov/baranidiel/katapultov: ' + cap + '; rozhoduje aj populácia, okná a už letiace kombinácie)' : '') + '<br>';
-    planNote += ruleSummary();
+    planNote += ruleSummary() + orderSummary();
     var popI = 0, popC = 0;
     plan.forEach(function (it) {
       for (var uu in it.use) {
@@ -768,14 +776,19 @@
   }
 
   function pick() {
-    var now = srvNow(), best = null, bestOpen = null;
+    var now = srvNow(), best = null, bestOpen = null, open = [], current = null;
     plan.forEach(function (it, i) {
       it.i = i;
       if (it.state !== 0) return;
       if (it.st < now) { it.state = 3; dirty = true; return; }
-      if (it.sf <= now) { if (!bestOpen || it.st < bestOpen.st) bestOpen = it; }
-      else if (!best || it.sf < best.sf) best = it;
+      if (it.sf <= now) {
+        open.push(it);
+        if (i === curIdx) current = it;
+        if (!bestOpen || it.st < bestOpen.st) bestOpen = it;
+      } else if (!best || it.sf < best.sf) best = it;
     });
+    // Keep an eligible item stable until the user sends or skips it.
+    if (randomOrder && open.length) return current || open[Math.floor(Math.random() * open.length)];
     return bestOpen || best;
   }
 
@@ -797,6 +810,9 @@
     document.getElementById('twf_x').onclick = closeBox;
     document.getElementById('twf_skip').onclick = function () { it.state = 2; curIdx = -1; savePlan(); tick(); };
     document.getElementById('twf_send').onclick = function () {
+      if (busy) return;
+      var now = srvNow();
+      if (it.state !== 0 || it.sf > now || it.st < now) { curIdx = -1; tick(); return; }
       busy = true;
       document.getElementById('twf_send').disabled = true;
       it.sending = 1;
