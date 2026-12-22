@@ -11,7 +11,7 @@
   let stopped = false, running = false, timer;
   const panel = document.createElement('div');
   panel.style.cssText = 'position:fixed;top:88px;right:15px;z-index:2147483001;background:#151b20;color:#fff;border:1px solid #536571;border-radius:8px;padding:12px;width:255px;font:12px Arial,sans-serif;box-shadow:0 4px 24px #0007';
-  panel.innerHTML = '<div style="font-size:15px;font-weight:bold;color:#8effbe">AURA DEFF MAP V3 <button type="button" data-close style="float:right">×</button></div><div data-group style="margin:9px 0"></div><div data-total></div><div data-status style="margin:10px 0;color:#d4dbe2"></div><div data-map-status style="color:#aab8c5;margin-bottom:8px"></div><button type="button" data-refresh>Obnoviť</button> <button type="button" data-change>Skupina</button> <button type="button" data-diagnostic>Diagnostika</button><details style="margin-top:8px"><summary>Prehľad dedín</summary><div data-list style="max-height:180px;overflow:auto"></div></details><div style="margin-top:8px;color:#aab8c5">Zelená: v dedine · Modrá: prichádza<br>TJ × 4 · ? = neoverené</div>';
+  panel.innerHTML = '<div style="font-size:15px;font-weight:bold;color:#8effbe">AURA DEFF MAP V4 <button type="button" data-close style="float:right">×</button></div><div data-group style="margin:9px 0"></div><div data-total></div><div data-status style="margin:10px 0;color:#d4dbe2"></div><div data-map-status style="color:#aab8c5;margin-bottom:8px"></div><div data-cache-status style="color:#fbbf24;margin-bottom:8px;font-size:11px"></div><button type="button" data-refresh title="Načítať nové údaje zo servera">Obnoviť</button> <button type="button" data-change>Skupina</button> <button type="button" data-diagnostic>Diagnostika</button><details style="margin-top:8px"><summary>Prehľad dedín</summary><div data-list style="max-height:180px;overflow:auto"></div></details><div style="margin-top:8px;color:#aab8c5">Zelená: v dedine · Modrá: prichádza<br>TJ × 4 · ? = neoverené</div>';
   document.body.append(panel);
   const layer = document.createElement('div');
   layer.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483000;overflow:hidden';
@@ -133,6 +133,52 @@
   }
   const groupFromUrl = base.searchParams.get('group');
   let chosen = groupFromUrl, groupLabel = '';
+  const CACHE_TTL=5*60*1000, CACHE_MAX=24*60*60*1000;
+  let cacheAt=null, cacheSavedAt=null, cacheProblem='';
+  const playerId=String(gd.player?.id??'');
+  const storagePrefix=/^\d+$/.test(playerId)&&Number(playerId)>0?'AURA_DEFF_MAP_V4:'+playerId+':'+(base.searchParams.get('t')||'self')+':':null;
+  const cacheKey=()=>storagePrefix?storagePrefix+(chosen===null?'server':String(chosen)):null;
+  function cacheInfo() {
+    const node=q('cache-status');
+    if(cacheAt) {
+      const mins=Math.floor(Math.max(0,Date.now()-cacheAt)/60000);
+      node.textContent='CACHE: '+new Date(cacheAt).toLocaleTimeString('sk-SK')+' · '+(mins===0?'menej než 1 min':mins+' min')+(Date.now()-cacheAt>CACHE_TTL?' · zastarané':'')+' · posledný uložený stav';
+    } else if(cacheSavedAt) node.textContent='Uložené do cache: '+new Date(cacheSavedAt).toLocaleTimeString('sk-SK');
+    else node.textContent=cacheProblem;
+  }
+  function readSnapshot() {
+    const key=cacheKey();
+    if(!key) {cacheProblem='Cache: účet sa nepodarilo identifikovať';return null;}
+    try {
+      const snap=JSON.parse(localStorage.getItem(key)||'null');
+      if(!snap||snap.version!==4||!Number.isFinite(snap.at)||Date.now()-snap.at>CACHE_MAX||snap.at>Date.now()+60000||!Array.isArray(snap.rows)||!snap.rows.length||snap.rows.length>10000) return null;
+      const isPop=x=>Number.isSafeInteger(x)&&x>=0;
+      const valid=snap.rows.every(r=>r&&/^\d+$/.test(r.id)&&(/^\d{3}\|\d{3}$/.test(r.name)||r.name==='')&&(r.home===null||isPop(r.home))&&(r.incoming===null||isPop(r.incoming))&&isPop(r.knownIncoming));
+      if(!valid||new Set(snap.rows.map(r=>r.id)).size!==snap.rows.length) return null;
+      return snap;
+    } catch(e) {cacheProblem='Cache nie je dostupná v tomto prehliadači';return null;}
+  }
+  function sameMembership(snap) {
+    return snap.rows.length===rows.size&&snap.rows.every(r=>rows.has(r.id));
+  }
+  function restoreSnapshot(snap) {
+    rows.clear();
+    for(const r of snap.rows) rows.set(r.id,{...r,errors:[]});
+    groupLabel=String(snap.label||groupLabel||'Skupina');
+    cacheAt=snap.at;cacheSavedAt=null;
+    totals();draw();cacheInfo();
+  }
+  function saveSnapshot(finished=true) {
+    const key=cacheKey();
+    if(!key||!rows.size||![...rows.values()].some(r=>r.home!==null)) return;
+    try {
+      const snapshot={version:4,at:Date.now(),finished,label:groupLabel,rows:[...rows.values()].map(({id,name,home,incoming,knownIncoming})=>({id,name,home,incoming,knownIncoming}))};
+      localStorage.setItem(key,JSON.stringify(snapshot));
+      cacheSavedAt=snapshot.at;cacheProblem='';cacheAt=null;
+    } catch(e) {cacheProblem='Cache sa nepodarilo uložiť';cacheSavedAt=null;}
+    cacheInfo();
+  }
+  const fresh=snap=>snap&&Date.now()-snap.at<CACHE_TTL&&snap.finished===true;
   async function groupOverview(choose=false) {
     const initial = await get(url('overview_villages',{mode:'units',page:-1,group:chosen}));
     const sel = selectedGroup(initial);
@@ -410,14 +456,30 @@
     q('map-status').textContent='Na mape: '+rendered+' / '+rows.size+' dedín'+(rendered?'':' (posuň na svoju skupinu)');
     lastMapDiagnostic={map:map.id||map.className||'bez ID',size:[b.width,b.height],mapIcons:document.querySelectorAll('[id^="map_village_"]').length,matchedIcons:direct,rendered,modes,twMap:!!window.TWMap,geometry:geo?.mode||'nedostupná',group:groupLabel,rows:rows.size,homeKnown:[...rows.values()].filter(r=>r.home!==null).length,incomingKnown:[...rows.values()].filter(r=>r.incoming!==null).length,example:[...rows.values()].slice(0,3).map(r=>({id:r.id,coords:r.name,home:r.home,incoming:r.incoming}))};
   }
-  async function load(choose=false) {
+  async function load(choose=false,force=false) {
     if(running || stopped) return;
     running=true; q('refresh').disabled=q('change').disabled=true;
-    q('status').textContent='Načítavam skupinu…'; rows.clear(); totals();
+    q('status').textContent='Načítavam skupinu…';
+    if(force) commandCache.clear();
     blocked=false; nextRequestAt=0;
+    cacheSavedAt=null;
+    // Explicit group IDs are safe to restore before the first network request.
+    const early=(!choose&&chosen!==null)?readSnapshot():null;
+    if(early) {
+      restoreSnapshot(early);
+      if(!force&&fresh(early)) {
+        const unknown=early.rows.filter(r=>r.home===null||r.incoming===null).length;
+        q('status').textContent='Načítané z cache'+(unknown?' · neoverené: '+unknown:'')+'. Obnoviť = načítať nový stav.';
+        running=false;q('refresh').disabled=q('change').disabled=false;
+        return;
+      }
+    } else if(choose) {
+      rows.clear();cacheAt=null;totals();draw();
+    }
+    cacheInfo();
     try {
       const first=await groupOverview(choose);
-      parseTable(first);
+      rows.clear();cacheAt=null;parseTable(first);
       totals(); draw();
       const pages=overviewPages(first,'units');
       const declaredCount=[...first.querySelectorAll('#units_table th')].map(c=>clean(c.textContent).match(/^(?:dedina|dediny|village|villages)\s*\(([\d. ]+)\)/)).find(Boolean);
@@ -428,9 +490,18 @@
         }
       }
       if(!rows.size) throw Error('Skupina neobsahuje rozpoznané dediny.');
-      totals(); draw();
+      if(!force) {
+        const snap=readSnapshot();
+        if(fresh(snap)&&sameMembership(snap)) {
+          restoreSnapshot(snap);
+          const unknown=snap.rows.filter(r=>r.home===null||r.incoming===null).length;
+          q('status').textContent='Načítané z cache'+(unknown?' · neoverené: '+unknown:'')+'. Obnoviť = načítať nový stav.';
+          return;
+        }
+      }
+      totals(); draw();cacheInfo();
       const list=[...rows.values()];
-      let i=0, bulk=null;
+      let i=0, bulk=null, lastCheckpoint=0;
       q('status').textContent='Načítavam súhrn podpôr…';
       try { bulk=await bulkSupports(); } catch(e) {console.info('AURA: záložné načítavanie po dedinách:',e.message);}
       if(bulk) {
@@ -448,9 +519,11 @@
         ++i;
         q('status').textContent=(bulk?'Podpory (rýchly prehľad): ':'Podpory (záložné načítanie): ')+i+' / '+list.length;
         totals();draw();
+        if(!stopped&&!blocked&&Date.now()-lastCheckpoint>3000) {saveSnapshot(false);lastCheckpoint=Date.now();}
       });
       const missing=list.filter(r=>r.home===null||r.incoming===null);
       q('status').textContent=blocked?'Server obmedzil požiadavky – zastavené.':missing.length?'Neoverené údaje: '+missing.length+' dedín. Detaily v konzole.':'Aktualizované '+new Date().toLocaleTimeString('sk-SK');
+      if(!stopped&&!blocked) saveSnapshot(true);
       if(missing.length) console.table(missing.map(r=>({id:r.id,coords:r.name,home:r.home,incoming:r.incoming,error:r.errors.join('; ')})));
     } catch(e) { if(!stopped) q('status').textContent='Chyba: '+e.message; console.error('AURA',e); }
     finally { running=false; q('refresh').disabled=q('change').disabled=false; totals(); }
@@ -459,8 +532,8 @@
   window.AURA_DEFF_MAP={close,diagnostics:()=>lastMapDiagnostic};
   q('close').onclick=close;
   q('diagnostic').onclick=()=>prompt('Skopíruj diagnostiku a pošli ju na opravu:',JSON.stringify(lastMapDiagnostic));
-  q('refresh').onclick=()=>load(false);
+  q('refresh').onclick=()=>load(false,true);
   q('change').onclick=()=>load(true);
-  timer=setInterval(draw,250);
+  timer=setInterval(()=>{draw();cacheInfo();},250);
   await load();
 })().catch(e=>{console.error(e);alert('AURA: '+e.message);});
