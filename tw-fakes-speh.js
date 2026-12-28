@@ -4,6 +4,11 @@
   var useSpies = true;
   var randomOrder = true;
   var spyMin = 1, spyMax = 5, siegeMin = 2, siegeMax = 3, siegeType = 'auto';
+  var catBuilding = '';
+  var CAT_BUILDINGS = {main:'Hlavná budova', barracks:'Kasárne', stable:'Stajne', garage:'Dielňa', smith:'Kováčska dielňa', snob:'Šľachtický dvor', market:'Trhovisko', wood:'Drevorubač', stone:'Hlinisko', iron:'Železná baňa', farm:'Sedliacky dvor', storage:'Sklad', wall:'Opevnenie', watchtower:'Strážna veža', church:'Kostol', church_f:'Prvý kostol'};
+  function siegeCap(type) { return type === 'catapult' ? 6 : 3; }
+  function buildingName(key) { return CAT_BUILDINGS[key] || 'Predvolená v hre'; }
+  function validBuilding(key) { return key === '' || Object.prototype.hasOwnProperty.call(CAT_BUILDINGS, key); }
   var FILL = ['spear', 'sword', 'archer', 'axe', 'spy', 'light', 'marcher', 'heavy'];
   var INF = ['spear', 'sword', 'archer', 'axe'];
   var CAV = ['spy', 'light', 'marcher', 'heavy'];
@@ -120,7 +125,7 @@
     });
     return { targets: out, info: 'Vyraden\u00e9 ciele: ' + (targets.length - out.length) + ' (body ' + d.pts + ', kme\u0148 ' + d.ally + ', vlastn\u00e9 ' + d.own + ')<br>' };
   }
-  var FIELDS = ['twf_c', 'twf_pl', 'twf_al', 'twf_n', 'twf_l', 'twf_ex', 'twf_minp', 'twf_maxp', 'twf_maxd', 'twf_bm', 'twf_lb', 'twf_ls', 'twf_ws', 'twf_us', 'twf_spy_min', 'twf_spy_max', 'twf_siege_min', 'twf_siege_max', 'twf_siege_type'];
+  var FIELDS = ['twf_c', 'twf_pl', 'twf_al', 'twf_n', 'twf_l', 'twf_ex', 'twf_minp', 'twf_maxp', 'twf_maxd', 'twf_bm', 'twf_lb', 'twf_ls', 'twf_ws', 'twf_us', 'twf_spy_min', 'twf_spy_max', 'twf_siege_min', 'twf_siege_max', 'twf_siege_type', 'twf_cat_building'];
   var CHECKS = ['twf_h', 'twf_tw', 'twf_sh', 'twf_ow', 'twf_spy', 'twf_random_order'];
   function readUnitRules() {
     var spyOn = document.getElementById('twf_spy').checked;
@@ -129,8 +134,12 @@
     var a = val('twf_spy_min'), b = val('twf_spy_max'), c = val('twf_siege_min'), d = val('twf_siege_max');
     var type = document.getElementById('twf_siege_type').value;
     if (spyOn && !valid(a, b, 5)) { alert('Špehovia: zadaj platný rozsah 1–5 (od <= do).'); return false; }
-    if (!valid(c, d, 3)) { alert('Baranidlá/katapulty: zadaj platný rozsah 1–3 (od <= do).'); return false; }
     if (['auto', 'ram', 'catapult'].indexOf(type) < 0) return false;
+    var cap = siegeCap(type);
+    if (!valid(c, d, cap)) { alert('Baranidlá/katapulty: zadaj platný rozsah 1–' + cap + ' (od <= do).'); return false; }
+    var building = type === 'ram' ? '' : document.getElementById('twf_cat_building').value;
+    if (!validBuilding(building)) { alert('Neplatná cieľová budova.'); return false; }
+    catBuilding = building;
     useSpies = spyOn; spyMin = spyOn ? a : 0; spyMax = spyOn ? b : 0;
     siegeMin = c; siegeMax = d; siegeType = type;
     return true;
@@ -155,7 +164,8 @@
   function ruleSummary() {
     return 'Špehovia: ' + (useSpies ? spyMin + '–' + spyMax : 'bez špehov (0)') +
       '<br>Baranidlá/katapulty spolu: ' + siegeMin + '–' + siegeMax +
-      ' (' + ({auto:'automaticky', ram:'iba baranidlá', catapult:'iba katapulty'})[siegeType] + ')<br>';
+      ' (' + ({auto:'automaticky', ram:'iba baranidlá', catapult:'iba katapulty'})[siegeType] + ')<br>' +
+      (siegeType !== 'ram' ? 'Cieľ katapultov: ' + buildingName(catBuilding) + '<br>' : '');
   }
   function saveForm() {
     if (!document.getElementById('twf_c')) return;
@@ -183,7 +193,7 @@
       localStorage.setItem('twf_plan', JSON.stringify({
         sent: sent,
         plan: plan.map(function (it) {
-          return { v: { id: it.v.id, coord: it.v.coord, xy: it.v.xy, points: it.v.points, need: it.v.need }, t: it.t, use: it.use, tr: it.tr, sf: it.sf, st: it.st, state: it.state, key: it.key, w: it.w, sending: it.sending ? 1 : 0 };
+          return { v: { id: it.v.id, coord: it.v.coord, xy: it.v.xy, points: it.v.points, need: it.v.need }, t: it.t, use: it.use, building: it.building || '', tr: it.tr, sf: it.sf, st: it.st, state: it.state, key: it.key, w: it.w, sending: it.sending ? 1 : 0 };
         })
       }));
     } catch (e) {}
@@ -214,6 +224,7 @@
         if (it.st === null) it.st = Infinity;
         if (it.sending && it.state === 0) { it.state = 2; unsure++; }
         it.sending = 0;
+        if (it.state === 0) it.building = it.use.catapult ? catBuilding : '';
         return it;
       });
       sent = sp.sent || 0; curIdx = -1; busy = false;
@@ -485,7 +496,7 @@
         for (var u in use) v.avail[u] -= use[u];
         addTimes(v, use);
         used[key] = 1;
-        res.push({ v: v, t: t, use: use, tr: tr, sf: sf, st: st, state: 0, key: key, w: wsel === null ? null : wins[wsel] });
+        res.push({ v: v, t: t, use: use, building: use.catapult ? catBuilding : '', tr: tr, sf: sf, st: st, state: 0, key: key, w: wsel === null ? null : wins[wsel] });
         idx = (vi + 1) - vs.length * Math.floor((vi + 1) / vs.length);
         placed = true;
       }
@@ -499,6 +510,17 @@
     return e ? e.textContent.trim() : 'nezn\u00e1ma chyba (mo\u017eno bot-ochrana, sk\u00fas ru\u010dne)';
   }
 
+  function setCatapultTarget(form, data, item) {
+    var key = item.building || '';
+    if (!item.use.catapult || !key) return;
+    if (!validBuilding(key)) throw new Error('Neplatný cieľ katapultov.');
+    var sel = form.querySelector('select[name="building"]');
+    var option = sel && Array.prototype.find.call(sel.options, function (o) { return o.value === key && !o.disabled; });
+    if (!sel || sel.disabled || !option || (option.parentElement && option.parentElement.disabled)) {
+      throw new Error('Budova „' + buildingName(key) + '“ nie je v potvrdení dostupná. Útok nebol odoslaný.');
+    }
+    data.set(sel.name, key);
+  }
   function sendOne(item) {
     if (!allowedUnits(item.use)) return Promise.reject(new Error('Jednotky nezodpovedajú nastaveným pravidlám. Priprav nový plán.'));
     var url = '/game.php?village=' + item.v.id + '&screen=place';
@@ -520,6 +542,7 @@
       if (!btn) throw new Error(errText(d2));
       var f2 = btn.closest('form');
       var fd2 = new FormData(f2);
+      setCatapultTarget(f2, fd2, item);
       fd2.set(btn.getAttribute('name') || 'submit_confirm', btn.getAttribute('value') || 'OK');
       return fetchText(f2.getAttribute('action') || url, { method: 'POST', body: fd2 });
     }).then(function (r) {
@@ -553,7 +576,10 @@
       '<label><input id="twf_spy" type="checkbox" checked> Útočiť so špehmi (odškrtnuté = bez špehov)</label><br>' +
       'Špehovia od <input id="twf_spy_min" type="number" min="1" max="5" step="1" value="1" style="width:40px"> do <input id="twf_spy_max" type="number" min="1" max="5" step="1" value="5" style="width:40px"><br>' +
       'Baranidlá/katapulty spolu od <input id="twf_siege_min" type="number" min="1" max="3" step="1" value="2" style="width:40px"> do <input id="twf_siege_max" type="number" min="1" max="3" step="1" value="3" style="width:40px"><br>' +
-      '<select id="twf_siege_type"><option value="auto">Automaticky (prednosť baranidlám)</option><option value="ram">Iba baranidlá</option><option value="catapult">Iba katapulty</option></select><br>' +
+      '<select id="twf_siege_type"><option value="auto">Automaticky (prednosť baranidlám)</option><option value="ram">Iba baranidlá</option><option value="catapult">Iba katapulty (1–6)</option></select><br>' +
+      'Cieľ katapultov: <select id="twf_cat_building" style="max-width:250px"><option value="">Predvolená v hre</option>' +
+      Object.keys(CAT_BUILDINGS).map(function (k) { return '<option value="' + k + '">' + CAT_BUILDINGS[k] + '</option>'; }).join('') +
+      '</select><br><small>Budova sa použije len pri útoku s katapultmi. Pri nedostupnej budove sa útok neodošle.</small><br>' +
       '<small>Rovnaké od/do = presný počet. Rozsah = variabilný počet.</small><br>' +
       'Vyv\u00e1\u017eenie pechota/jazda: <select id=\x22twf_bm\x22><option value=\x22time\x22>pod\u013ea \u010dasu verbovania</option><option value=\x22pop\x22>pod\u013ea popul\u00e1cie</option><option value=\x22off\x22>vypnut\u00e9</option></select><br>' +
       'Level kas\u00e1rn\u00ed <input id=\x22twf_lb\x22 type=\x22number\x22 min=\x220\x22 max=\x2230\x22 value=\x22' + bLevel('barracks') + '\x22 style=\x22width:40px\x22> stajne <input id=\x22twf_ls\x22 type=\x22number\x22 min=\x220\x22 max=\x2230\x22 value=\x22' + bLevel('stable') + '\x22 style=\x22width:40px\x22><br>' +
@@ -638,6 +664,18 @@
     }
     document.getElementById('twf_spy').onchange = syncSpyFields;
     syncSpyFields();
+    function syncSiegeFields() {
+      var type = document.getElementById('twf_siege_type').value;
+      var cap = siegeCap(type);
+      ['twf_siege_min', 'twf_siege_max'].forEach(function (id) {
+        var el = document.getElementById(id);
+        el.max = String(cap);
+        if (Number(el.value) > cap) el.value = String(cap);
+      });
+      document.getElementById('twf_cat_building').disabled = type === 'ram';
+    }
+    document.getElementById('twf_siege_type').onchange = syncSiegeFields;
+    syncSiegeFields();
     upd();
     showSavedPlan();
     box.oninput = box.onchange = function () { clearTimeout(saveT); saveT = setTimeout(saveForm, 400); };
@@ -795,9 +833,9 @@
   function renderItem(it) {
     curIdx = it.i;
     var us = Object.keys(it.use).map(function (u) { return it.use[u] + '\u00d7 ' + u; }).join(', ');
-    var tm = '';
+    var tm = it.use.catapult ? '<br>Cieľ katapultov: <b>' + buildingName(it.building || '') + '</b>' : '';
     if (it.w) {
-      tm = '<br>Cesta: ' + dur(it.tr) + '<br>Odosla\u0165 medzi: <b>' + fmt(it.sf) + '</b> a <b>' + fmt(it.st) + '</b>' +
+      tm += '<br>Cesta: ' + dur(it.tr) + '<br>Odosla\u0165 medzi: <b>' + fmt(it.sf) + '</b> a <b>' + fmt(it.st) + '</b>' +
         '<br>Okno dopadu: ' + fmt(it.w.from) + ' \u2013 ' + fmt(it.w.to);
     }
     show(planNote + 'Odoslan\u00e9: ' + sent + ', zme\u0161kan\u00e9: ' + count(3) + ', zost\u00e1va: ' + count(0) + '<br>' +
